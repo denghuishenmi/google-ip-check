@@ -1,0 +1,23 @@
+# 字节码与环境缓存
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# 本机实测出口与批量节点报告（含代理出口地址与订阅节点名）
+.last_state.json
+reports/
+
+# 本地环境变量、密钥与临时订阅文件
+.env
+.env.*
+*.local.yaml
+*.local.yml
+*.log
+
+# 编辑器与系统临时文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
