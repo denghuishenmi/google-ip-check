@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 
+from ..privacy import redact_url_secrets
 from .client import fetch_text
 from .constants import MAPS_GEOLOCATION_ENDPOINT
 
@@ -56,7 +57,8 @@ async def check_via_maps_geolocation(
                 msg = f"{res.get('error')}: {err_json.get('error', {}).get('message', raw_err)}"
             except Exception:
                 msg = f"{res.get('error')}: {raw_err[:200]}"
-        return {"ok": False, "error": msg, "latency_ms": res.get("latency_ms")}
+        safe_msg = redact_url_secrets(str(msg), extra_secrets=[api_key]) or "未知错误"
+        return {"ok": False, "error": safe_msg, "latency_ms": res.get("latency_ms")}
     try:
         data = json.loads(res["body"])
         loc = data.get("location", {})
@@ -72,4 +74,5 @@ async def check_via_maps_geolocation(
             "latency_ms": res.get("latency_ms"),
         }
     except Exception as exc:
-        return {"ok": False, "error": f"解析地理定位结果失败: {exc}", "latency_ms": res.get("latency_ms")}
+        safe_exc = redact_url_secrets(str(exc), extra_secrets=[api_key])
+        return {"ok": False, "error": f"解析地理定位结果失败: {safe_exc}", "latency_ms": res.get("latency_ms")}

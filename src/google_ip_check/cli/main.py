@@ -34,7 +34,7 @@ from ..engine.analytics import compute_batch_analytics, ensure_batch_analytics
 from ..engine.diff import diff_batch_reports
 from ..engine.runner import run_batch_scan, run_single_deep_probe
 from ..models import BatchReport, NodeResult, ScanEvent, SingleProbeReport
-from ..privacy import DeterministicMasker
+from ..privacy import DeterministicMasker, redact_proxy_credentials
 from ..storage.database import HistoryStore
 from ..storage.exporters import render_html_report, render_markdown_report, save_batch_exports
 from .theme import (
@@ -602,10 +602,11 @@ def _cmd_batch(args: argparse.Namespace) -> int:
 
 def _cmd_probe(args: argparse.Namespace) -> int:
     store = HistoryStore()
+    safe_proxy = redact_proxy_credentials(args.proxy)
     report = asyncio.run(
         run_single_deep_probe(
             proxy=args.proxy,
-            target_label=f"代理: {args.proxy}" if args.proxy else "当前出口",
+            target_label=f"代理: {safe_proxy}" if safe_proxy else "当前出口",
             timeout=args.timeout,
             appengine_url=args.appengine_url,
             maps_key=args.maps_key,

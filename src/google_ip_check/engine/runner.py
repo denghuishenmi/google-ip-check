@@ -14,6 +14,7 @@ from typing import Any
 
 from ..clash.discovery import find_any_active_profile, find_clash_verge_dir, find_flclash_dir, find_mihomo_binary
 from ..clash.sandbox import MihomoSandbox
+from ..privacy import redact_proxy_credentials, redact_url_secrets
 from ..models import (
     BatchReport,
     NodeResult,
@@ -454,11 +455,13 @@ async def run_single_deep_probe(
     summary = build_single_summary(results)
     state_diff = _compare_and_save_single_state(results, summary.per_service_codes, enable_state=track_state)
 
+    safe_proxy = redact_proxy_credentials(proxy)
+    safe_label = redact_url_secrets(target_label) or target_label
     report = SingleProbeReport(
         run_id=jid,
         generated_at=datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        target_label=target_label,
-        proxy_used=proxy,
+        target_label=safe_label,
+        proxy_used=safe_proxy,
         elapsed_seconds=round(time.time() - t_start, 2),
         results=results,
         method1_appengine=m1_res,

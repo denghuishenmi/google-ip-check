@@ -1,8 +1,8 @@
 """确定性脱敏掩码器单测。"""
 
-from google_ip_check.engine.verdict import build_shared_clusters, evaluate_node_probes
-from google_ip_check.models import BatchReport
-from google_ip_check.privacy import DeterministicMasker
+from google_ip_check.engine.verdict import build_shared_clusters, build_single_summary, evaluate_node_probes
+from google_ip_check.models import BatchReport, SingleProbeReport
+from google_ip_check.privacy import DeterministicMasker, redact_proxy_credentials, redact_url_secrets
 
 
 def test_masker_preserves_cluster_mapping_and_hides_secrets():
@@ -34,3 +34,41 @@ def test_masker_preserves_cluster_mapping_and_hides_secrets():
     # 两个节点仍指向同一脱敏出口 IP
     assert masked.nodes[0].google_seen_ip == masked.nodes[1].google_seen_ip
     assert masked.shared_google_exit_clusters[0].google_seen_ip == masked.nodes[0].google_seen_ip
+
+
+def test_redact_proxy_and_url_secrets_and_mask_single_info_notes():
+    assert redact_proxy_credentials("socks5://alice:s3cr3tPass@203.0.113.8:6273") == "socks5://***@203.0.113.8:6273"
+    assert redact_proxy_credentials("http://127.0.0.1:7890") == "http://127.0.0.1:7890"
+
+    err = "Request failed for https://www.googleapis.com/geolocation/v1/geolocate?key=FAKE_MAPS_KEY_12345 via http://bob:pw@203.0.113.9:8080"
+    cleaned = redact_url_secrets(err, extra_secrets=["FAKE_MAPS_KEY_12345"])
+    assert cleaned is not None
+    assert "FAKE_MAPS_KEY_12345" not in cleaned
+    assert "bob:pw" not in cleaned
+    assert "key=***" in cleaned
+
+    results = {
+        "public_ip": {"ok": True, "ip": "203.0.113.55", "country_code": "US", "is_hosting": False, "is_proxy": False},
+        "google_seen_ip": {"ok": True, "ip": "198.51.100.196", "country_code": "HK", "is_hosting": True, "is_proxy": True},
+        "cloudflare": {"ok": True, "ip": "203.0.113.55", "country_code": "US"},
+        "google_accounts": {"ok": True, "region_code": "US"},
+        "policies": {"ok": True, "country_code": "US"},
+        "google_play": {"ok": True, "country_code": "US"},
+        "google_gemini": {"ok": True, "country_code": "US", "available": True},
+        "youtube_sw": {"ok": True, "region_code": "HK"},
+        "google_search": {"ok": True, "captcha": False},
+    }
+    summary = build_single_summary(results)
+    summary.info_notes.append("补充 IPv6 出口 2001:db8:abcd::99 提示")
+    rep = SingleProbeReport(
+        run_id="single_mask_test",
+        generated_at="2026-12-21 14:00:00",
+        target_label="当前出口",
+        results=results,
+        summary=summary,
+    )
+    masked_rep = DeterministicMasker().mask_single_report(rep)
+    dumped = masked_rep.model_dump_json()
+    assert "203.0.113.55" not in dumped
+    assert "198.51.100.196" not in dumped
+    assert "2001:db8:abcd::99" not in dumped

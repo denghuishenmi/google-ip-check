@@ -25,6 +25,7 @@ from ..models import (
     SingleProbeReport,
     SingleScanRequest,
 )
+from ..privacy import redact_proxy_credentials
 from ..storage.database import HistoryStore
 from ..storage.exporters import save_batch_exports
 
@@ -185,7 +186,8 @@ async def start_single_scan(body: SingleScanRequest, request: Request) -> JobSta
         )
     else:
         proxy = body.proxy.strip() if body.mode == "proxy" and body.proxy else None
-        label = f"代理: {proxy}" if proxy else "本机当前出口"
+        safe_proxy = redact_proxy_credentials(proxy)
+        label = f"代理: {safe_proxy}" if safe_proxy else "本机当前出口"
         job = manager.start_job(
             "single",
             lambda jid, _cancel_ev, publish: run_single_deep_probe(

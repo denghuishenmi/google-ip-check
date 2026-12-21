@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import re
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from .models import BatchReport, NodeResult, SharedCluster, SingleProbeReport
 
@@ -12,6 +13,41 @@ REGION_KEEP_RE = re.compile(
     r"(美国|日本|新加坡|香港|台湾|韩国|英国|德国|法国|荷兰|加拿大|澳大利亚|澳洲|印度|马来西亚|泰国|越南|菲律宾|印尼|土耳其|瑞士|瑞典|芬兰|波兰|意大利|西班牙|巴西|阿根廷|墨西哥|阿联酋|迪拜|俄罗斯|US|USA|JP|SG|HK|TW|KR|UK|GB|DE|FR|NL|CA|AU|IN|MY|TH|VN|PH|ID|TR|CH|SE|FI|PL|IT|ES|BR|AR|MX|AE|RU|洛杉矶|圣何塞|硅谷|西雅图|纽约|东京|大阪|首尔|狮城|台北|伦敦|法兰克福|家宽|住宅|ISP|原生|IPLC|IEPL|倍率|\d+x)",
     re.IGNORECASE,
 )
+
+_IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+_IPV6_RE = re.compile(r"(?<![0-9a-fA-F:])[0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{0,4}){2,7}(?![0-9a-fA-F:])")
+_URL_SECRET_QUERY_RE = re.compile(r"([?&](?:key|api_key|token|auth|password|secret)=)[^&\s'\"]+", re.IGNORECASE)
+_URL_USERINFO_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^/@\s'\"]+)@")
+
+
+def redact_proxy_credentials(proxy_url: str | None) -> str | None:
+    """移除代理 URL 中的账号密码认证段，避免落盘到历史库或前端展示。"""
+    if not proxy_url:
+        return proxy_url
+    raw = proxy_url.strip()
+    try:
+        parsed = urlsplit(raw)
+        if parsed.username is not None or parsed.password is not None:
+            host = parsed.hostname or ""
+            if ":" in host and not host.startswith("["):
+                host = f"[{host}]"
+            netloc = f"***@{host}" + (f":{parsed.port}" if parsed.port is not None else "")
+            return urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, parsed.fragment))
+    except Exception:
+        pass
+    return _URL_USERINFO_RE.sub(r"\1***@", raw)
+
+
+def redact_url_secrets(text: str | None, *, extra_secrets: list[str] | None = None) -> str | None:
+    """清洗日志或报错文本中的 URL 密钥参数、代理账密与指定敏感明文。"""
+    if not text:
+        return text
+    out = _URL_USERINFO_RE.sub(r"\1***@", text)
+    out = _URL_SECRET_QUERY_RE.sub(r"\1***", out)
+    for sec in extra_secrets or []:
+        if sec and len(sec) >= 4:
+            out = out.replace(sec, "***")
+    return out
 
 
 class DeterministicMasker:
@@ -63,10 +99,20 @@ class DeterministicMasker:
     def mask_text(self, text: str | None) -> str | None:
         if not text:
             return text
-        out = text
+        out = redact_url_secrets(text) or text
         for kw in self._extra_keywords:
             out = re.sub(re.escape(kw), "***", out, flags=re.IGNORECASE)
-        out = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", lambda m: self.mask_ip(m.group(0)) or "***", out)
+        out = _IPV4_RE.sub(lambda m: self.mask_ip(m.group(0)) or "***", out)
+
+        def _mask_v6_match(match: re.Match[str]) -> str:
+            cand = match.group(0)
+            try:
+                ipaddress.IPv6Address(cand)
+            except ValueError:
+                return cand
+            return self.mask_ip(cand) or "***"
+
+        out = _IPV6_RE.sub(_mask_v6_match, out)
         return out
 
     def mask_batch_report(self, report: BatchReport) -> BatchReport:
@@ -130,6 +176,7 @@ class DeterministicMasker:
             update={
                 "distinct_ips": [self.mask_ip(ip) or ip for ip in report.summary.distinct_ips],
                 "warnings": [self.mask_text(w) or "" for w in report.summary.warnings],
+                "info_notes": [self.mask_text(n) or "" for n in report.summary.info_notes],
             }
         )
         masked_changes = [
