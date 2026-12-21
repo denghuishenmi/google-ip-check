@@ -73,6 +73,57 @@ class BatchCounts(BaseModel):
     ERROR: int = 0
 
 
+class RegionStat(BaseModel):
+    """按地区聚合的节点统计。"""
+
+    code: str
+    total: int = 0
+    clean: int = 0
+    partial_cn: int = 0
+    avg_delay_ms: int | None = None
+
+
+class LatencyStats(BaseModel):
+    """批量延迟分位与档位统计。"""
+
+    min_ms: int | None = None
+    median_ms: int | None = None
+    p95_ms: int | None = None
+    avg_ms: int | None = None
+    fast_count: int = 0
+    medium_count: int = 0
+    slow_count: int = 0
+    timeout_count: int = 0
+
+
+class BatchAnalytics(BaseModel):
+    """批量扫描高阶统计（供网页控制台、Rich 与 Textual TUI 复用）。"""
+
+    clean_rate: float = 0.0
+    cn_rate: float = 0.0
+    available_rate: float = 0.0
+    unique_google_exits: int = 0
+    shared_cluster_count: int = 0
+    top_regions: list[RegionStat] = Field(default_factory=list)
+    latency: LatencyStats = Field(default_factory=LatencyStats)
+
+
+class HistoryTrendPoint(BaseModel):
+    """跨批次历史趋势数据点。"""
+
+    run_id: str
+    generated_at: str
+    profile_name: str
+    total_tested: int = 0
+    clean: int = 0
+    partial_cn: int = 0
+    restricted: int = 0
+    clean_rate: float = 0.0
+    cn_rate: float = 0.0
+    median_delay_ms: int | None = None
+    elapsed_seconds: float = 0.0
+
+
 class BatchReport(BaseModel):
     """完整 Clash 批量体检报告。"""
 
@@ -92,6 +143,7 @@ class BatchReport(BaseModel):
     is_retry: bool = False
     parent_run_id: str | None = None
     counts: BatchCounts = Field(default_factory=BatchCounts)
+    analytics: BatchAnalytics | None = None
     clean_node_names: list[str] = Field(default_factory=list)
     verified_whitelist_regex: str = ""
     shared_google_exit_clusters: list[SharedCluster] = Field(default_factory=list)
@@ -109,18 +161,23 @@ class BatchSummaryRow(BaseModel):
     cancelled: bool = False
     is_retry: bool = False
     counts: BatchCounts
+    clean_rate: float = 0.0
+    median_delay_ms: int | None = None
 
 
 class SingleProbeSummary(BaseModel):
     """单出口综合体检结论。"""
 
     per_service_codes: dict[str, str] = Field(default_factory=dict)
+    core_codes: list[str] = Field(default_factory=list)
     unique_codes: list[str] = Field(default_factory=list)
     consistent: bool = False
+    youtube_split_only: bool = False
     dual_exit: bool = False
     rotating_pool: bool = False
     distinct_ips: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    info_notes: list[str] = Field(default_factory=list)
 
 
 class StateChange(BaseModel):

@@ -2,8 +2,23 @@
 
 from __future__ import annotations
 
+import mimetypes
 import tempfile
 from pathlib import Path
+
+# 修正部分 Windows 环境注册表把 .js 误映射为 text/plain，导致 ES 模块脚本被 nosniff 拦截白屏
+mimetypes.init()
+for _ext, _mime in (
+    (".js", "application/javascript"),
+    (".mjs", "application/javascript"),
+    (".cjs", "application/javascript"),
+    (".css", "text/css"),
+    (".svg", "image/svg+xml"),
+    (".json", "application/json"),
+    (".wasm", "application/wasm"),
+    (".woff2", "font/woff2"),
+):
+    mimetypes.add_type(_mime, _ext, strict=True)
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse

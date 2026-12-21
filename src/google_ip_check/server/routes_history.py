@@ -7,8 +7,9 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 
+from ..engine.analytics import build_history_trends
 from ..engine.diff import diff_batch_reports
-from ..models import BatchDiffReport, BatchReport, BatchSummaryRow, SingleProbeReport
+from ..models import BatchDiffReport, BatchReport, BatchSummaryRow, HistoryTrendPoint, SingleProbeReport
 from ..privacy import DeterministicMasker
 from ..storage.exporters import render_html_report, render_markdown_report
 
@@ -18,6 +19,12 @@ router = APIRouter(prefix="/api/history", tags=["history"])
 @router.get("/batches", response_model=list[BatchSummaryRow])
 async def list_batches(request: Request, limit: int = Query(default=50, ge=1, le=200)) -> list[BatchSummaryRow]:
     return request.app.state.store.list_batches(limit=limit)
+
+
+@router.get("/trends", response_model=list[HistoryTrendPoint])
+async def get_trends(request: Request, limit: int = Query(default=20, ge=1, le=100)) -> list[HistoryTrendPoint]:
+    reports = request.app.state.store.list_recent_batch_reports(limit=limit)
+    return build_history_trends(reports)
 
 
 @router.get("/batches/{run_id}", response_model=BatchReport)

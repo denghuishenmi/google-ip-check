@@ -88,3 +88,45 @@ def test_single_summary_ipv6_rotating_pool():
     )
     assert summary.consistent is True
     assert summary.rotating_pool is True
+
+
+def test_single_summary_youtube_split_only_not_misreported():
+    """核心 4 线均为 US、仅 YouTube 单独分流到 HK（同 IPv4）时，应识别为影音独立分流，不误报送中或负载均衡池。"""
+    summary = build_single_summary(
+        {
+            "public_ip": {"ok": True, "ip": "203.0.113.55", "country_code": "US", "is_hosting": False, "is_proxy": False},
+            "google_seen_ip": {"ok": True, "ip": "198.51.100.196", "country_code": "HK", "is_hosting": True, "is_proxy": True},
+            "cloudflare": {"ok": True, "ip": "203.0.113.55", "country_code": "US"},
+            "google_accounts": {"ok": True, "region_code": "US"},
+            "policies": {"ok": True, "country_code": "US"},
+            "google_play": {"ok": True, "country_code": "US"},
+            "google_gemini": {"ok": True, "country_code": "US", "available": True},
+            "youtube_sw": {"ok": True, "region_code": "HK"},
+            "google_search": {"ok": True, "captcha": False},
+        }
+    )
+    assert summary.youtube_split_only is True
+    assert summary.core_codes == ["US"]
+    assert summary.rotating_pool is False
+    assert summary.warnings == []
+    assert any("影音线独立分流" in note for note in summary.info_notes)
+
+
+def test_single_summary_ipv6_leak_still_warns():
+    """单节点 IPv6 出口与常规 IPv4 出口不同且核心异常时，必须继续报警。"""
+    summary = build_single_summary(
+        {
+            "public_ip": {"ok": True, "ip": "198.51.100.1", "country_code": "JP"},
+            "google_seen_ip": {"ok": True, "ip": "2400:8a20::1", "country_code": "CN"},
+            "cloudflare": {"ok": True, "ip": "198.51.100.1", "country_code": "JP"},
+            "google_accounts": {"ok": True, "region_code": "CN"},
+            "policies": {"ok": True, "country_code": "CN"},
+            "google_play": {"ok": True, "country_code": "JP"},
+            "google_gemini": {"ok": True, "country_code": "JP", "available": True},
+            "youtube_sw": {"ok": True, "region_code": "JP"},
+            "google_search": {"ok": True, "captcha": False},
+        }
+    )
+    assert summary.youtube_split_only is False
+    assert any("IPv6" in w for w in summary.warnings)
+    assert any("CN" in w for w in summary.warnings)

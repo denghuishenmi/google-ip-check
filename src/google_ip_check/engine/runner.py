@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from ..clash.discovery import find_active_profile, find_clash_verge_dir, find_mihomo_binary
+from ..clash.discovery import find_any_active_profile, find_clash_verge_dir, find_flclash_dir, find_mihomo_binary
 from ..clash.sandbox import MihomoSandbox
 from ..models import (
     BatchReport,
@@ -44,6 +44,7 @@ from ..probes.google import (
     probe_youtube_premium,
     probe_youtube_sw_data,
 )
+from .analytics import compute_batch_analytics
 from .verdict import (
     build_shared_clusters,
     build_single_summary,
@@ -126,14 +127,13 @@ async def run_batch_scan(
 ) -> BatchReport:
     """运行 Clash 全节点或子集并发扫描，通过 EventCallback 实时输出事件。"""
     jid = job_id or _new_run_id("batch")
-    clash_dir = data_dir or find_clash_verge_dir()
+    clash_dir = data_dir or find_clash_verge_dir() or find_flclash_dir()
 
     if not profile_path:
-        if not clash_dir:
-            raise RuntimeError("未自动发现 Clash Verge 配置目录，请指定或上传订阅 YAML 文件。")
-        profile_path, profile_name = find_active_profile(clash_dir)
+        profile_path, profile_name, resolved_dir = find_any_active_profile(data_dir)
+        clash_dir = clash_dir or resolved_dir
         if not profile_path:
-            raise RuntimeError(f"未能从 {clash_dir}\\profiles.yaml 解析出当前激活订阅。")
+            raise RuntimeError("未自动发现 Clash Verge 或 FlClash 激活订阅，请指定或上传订阅 YAML 文件。")
     else:
         profile_path = os.path.abspath(profile_path)
         profile_name = os.path.basename(profile_path)
@@ -298,6 +298,7 @@ async def run_batch_scan(
         shared_google_exit_clusters=clusters,
         nodes=sorted_nodes,
     )
+    report.analytics = compute_batch_analytics(report)
 
     await _emit(
         on_event,
@@ -490,13 +491,12 @@ async def run_single_probe_via_node(
     on_event: EventCallback | None = None,
 ) -> SingleProbeReport:
     """为单个指定 Clash 节点启动单端口临时沙盒并执行 15 项深度体检（不切换桌面代理）。"""
-    clash_dir = find_clash_verge_dir()
+    clash_dir = find_clash_verge_dir() or find_flclash_dir()
     if not profile_path:
-        if not clash_dir:
-            raise RuntimeError("未发现 Clash 配置目录，请指定订阅 YAML。")
-        profile_path, _ = find_active_profile(clash_dir)
+        profile_path, _, resolved_dir = find_any_active_profile()
+        clash_dir = clash_dir or resolved_dir
         if not profile_path:
-            raise RuntimeError("未发现当前激活订阅，请指定订阅 YAML。")
+            raise RuntimeError("未发现 Clash Verge 或 FlClash 当前激活订阅，请指定订阅 YAML。")
     mihomo = mihomo_bin or find_mihomo_binary()
     if not mihomo:
         raise RuntimeError("未找到 Mihomo 可执行文件。")

@@ -243,37 +243,64 @@ def compute_clean_whitelist(nodes: list[NodeResult]) -> tuple[list[str], str]:
 
 
 def build_single_summary(results: dict[str, dict[str, Any]]) -> SingleProbeSummary:
-    """汇总谷歌全系业务线国家判定、双栈差异、IPv4/IPv6 多出口轮换与风险属性。"""
+    """汇总谷歌全系业务线国家判定、影音独立分流、双栈差异、多出口轮换与风险属性。"""
     google_checks: dict[str, str] = {}
+    core_checks: dict[str, str] = {}
     mapping = (
-        ("google_accounts", "region_code", "谷歌登录系统"),
-        ("policies", "country_code", "服务条款"),
-        ("google_play", "country_code", "谷歌应用商店"),
-        ("google_gemini", "country_code", "谷歌大模型"),
-        ("youtube_sw", "region_code", "影音服务"),
-        ("google_home", "country_code", "谷歌搜索首页"),
+        ("google_accounts", "region_code", "谷歌登录系统", True),
+        ("policies", "country_code", "服务条款", True),
+        ("google_play", "country_code", "谷歌应用商店", True),
+        ("google_gemini", "country_code", "谷歌大模型", True),
+        ("youtube_sw", "region_code", "影音服务", False),
+        ("google_home", "country_code", "谷歌搜索首页", True),
     )
-    for key, field, label in mapping:
+    for key, field, label, is_core in mapping:
         item = results.get(key, {})
         if item.get("ok") and item.get(field):
-            google_checks[label] = str(item[field])
+            code = str(item[field])
+            google_checks[label] = code
+            if is_core:
+                core_checks[label] = code
 
     unique_codes = sorted(set(google_checks.values()))
+    core_codes = sorted(set(core_checks.values()))
     consistent = len(unique_codes) == 1
     login_code = google_checks.get("谷歌登录系统")
+    yt_code = google_checks.get("影音服务")
 
-    v4_ip = results.get("public_ip", {}).get("ip") if results.get("public_ip", {}).get("ok") else None
-    google_seen_ip = results.get("google_seen_ip", {}).get("ip") if results.get("google_seen_ip", {}).get("ok") else None
+    pub_info = results.get("public_ip", {})
+    seen_info = results.get("google_seen_ip", {})
+    v4_ip = pub_info.get("ip") if pub_info.get("ok") else None
+    google_seen_ip = seen_info.get("ip") if seen_info.get("ok") else None
     cf_ip = results.get("cloudflare", {}).get("ip") if results.get("cloudflare", {}).get("ok") else None
 
     seen_ips = {ip for ip in (v4_ip, google_seen_ip, cf_ip) if ip}
     dual_exit = bool(v4_ip and google_seen_ip and v4_ip != google_seen_ip)
-    rotating_pool = bool(
-        (v4_ip and cf_ip and v4_ip != cf_ip and _same_ip_family(v4_ip, cf_ip))
-        or (google_seen_ip and cf_ip and google_seen_ip != cf_ip and _same_ip_family(google_seen_ip, cf_ip))
+
+    # 判定是否属于「谷歌核心线一致、仅 YouTube 影音线走独立代理分流」
+    pub_cc = str(pub_info.get("country_code") or "").upper()
+    same_v4_split = bool(
+        v4_ip and google_seen_ip and v4_ip != google_seen_ip and not _is_ipv6(v4_ip) and not _is_ipv6(google_seen_ip)
+    )
+    core_matches_pub = bool(len(core_codes) == 1 and pub_cc and core_codes[0] == pub_cc)
+    youtube_split_only = bool(
+        len(core_codes) == 1
+        and core_codes[0] != "CN"
+        and yt_code is not None
+        and yt_code != core_codes[0]
+        and (same_v4_split or core_matches_pub)
     )
 
+    # 负载均衡池仅比对常规出口与 Cloudflare 边缘出口（避免将 YouTube 独立分流出口误判为负载均衡池）
+    v4_vs_cf_diff = bool(v4_ip and cf_ip and v4_ip != cf_ip and _same_ip_family(v4_ip, cf_ip))
+    seen_vs_cf_diff = bool(
+        not v4_ip and google_seen_ip and cf_ip and google_seen_ip != cf_ip and _same_ip_family(google_seen_ip, cf_ip)
+    )
+    rotating_pool = v4_vs_cf_diff or seen_vs_cf_diff
+
     warnings: list[str] = []
+    info_notes: list[str] = []
+
     if login_code == "CN":
         warnings.append("谷歌账号登录系统已将当前出口判定为 CN（中国），登录验证极易触发国内位置或异地风控。")
     gem = results.get("google_gemini", {})
@@ -281,18 +308,38 @@ def build_single_summary(results: dict[str, dict[str, Any]]) -> SingleProbeSumma
         warnings.append(
             f"谷歌大模型当前判定为 {gem.get('country_code') or gem.get('region_code3')}，属于受限地区（不可用）。"
         )
-    if not consistent and len(unique_codes) > 1:
-        detail = "、".join(f"{k}={v}" for k, v in google_checks.items())
-        warnings.append(f"谷歌内部业务线判定分裂（{detail}），典型表现为局部送中、代理规则分流或多出口轮换。")
-    if dual_exit:
-        proto = "IPv6" if _is_ipv6(google_seen_ip) else "另一条 IPv4"
-        warnings.append(
-            f"谷歌实际看到的出口（{google_seen_ip}，{proto}）与常规参考出口（{v4_ip}）不同，排查送中请以谷歌所见出口为准。"
-        )
-    if rotating_pool:
-        warnings.append(f"检测到同协议多出口负载均衡池（参考 {v4_ip or google_seen_ip} vs 边缘 {cf_ip}），不同请求可能落到不同出口导致地区抖动。")
 
-    ref_geo = results.get("google_seen_ip") if results.get("google_seen_ip", {}).get("ok") else results.get("public_ip", {})
+    if youtube_split_only:
+        yt_ip_note = f"，出口 {google_seen_ip}" if google_seen_ip else ""
+        info_notes.append(
+            f"检测到 YouTube 影音线独立分流（影音归属 {yt_code}{yt_ip_note}），"
+            f"谷歌核心业务（{' / '.join(core_checks.keys())}）与常规出口一致均为 {core_codes[0]}，未影响核心纯净度。"
+        )
+    else:
+        if not consistent and len(unique_codes) > 1:
+            detail = "、".join(f"{k}={v}" for k, v in google_checks.items())
+            warnings.append(f"谷歌内部业务线判定分裂（{detail}），典型表现为局部送中、代理规则分流或多出口轮换。")
+        if dual_exit:
+            if _is_ipv6(google_seen_ip):
+                warnings.append(
+                    f"谷歌影音线回显出口（{google_seen_ip}，IPv6）与常规参考出口（{v4_ip}）不同，"
+                    "存在 IPv4 / IPv6 双栈差异，排查送中请重点核查 IPv6 出口归属。"
+                )
+            else:
+                warnings.append(
+                    f"谷歌影音线回显出口（{google_seen_ip}，另一条 IPv4）与常规参考出口（{v4_ip}）不同，"
+                    "可能存在代理规则分流或多出口转发。"
+                )
+
+    if rotating_pool:
+        ref_pool_ip = v4_ip if v4_vs_cf_diff else google_seen_ip
+        warnings.append(f"检测到同协议多出口负载均衡池（参考 {ref_pool_ip} vs 边缘 {cf_ip}），不同请求可能落到不同出口导致地区抖动。")
+
+    # 影音独立分流时，出口属性（宽带/机房/代理）应以核心常规出口为准，而非影音分流节点
+    if youtube_split_only and pub_info.get("ok"):
+        ref_geo = pub_info
+    else:
+        ref_geo = seen_info if seen_info.get("ok") else pub_info
     if ref_geo.get("ok") and (ref_geo.get("is_hosting") or ref_geo.get("is_proxy")):
         flags = []
         if ref_geo.get("is_hosting"):
@@ -307,10 +354,13 @@ def build_single_summary(results: dict[str, dict[str, Any]]) -> SingleProbeSumma
 
     return SingleProbeSummary(
         per_service_codes=google_checks,
+        core_codes=core_codes,
         unique_codes=unique_codes,
         consistent=consistent,
+        youtube_split_only=youtube_split_only,
         dual_exit=dual_exit,
         rotating_pool=rotating_pool,
         distinct_ips=sorted(seen_ips),
         warnings=warnings,
+        info_notes=info_notes,
     )

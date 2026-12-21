@@ -7,7 +7,8 @@ import sqlite3
 import threading
 from pathlib import Path
 
-from ..models import AppSettings, BatchReport, BatchSummaryRow, SingleProbeReport
+from ..engine.analytics import ensure_batch_analytics
+from ..models import AppSettings, BatchCounts, BatchReport, BatchSummaryRow, SingleProbeReport
 
 APP_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_DB_PATH = APP_ROOT / "data" / "history.db"
@@ -85,33 +86,69 @@ class HistoryStore:
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 """
-                SELECT run_id, generated_at, profile_name, elapsed_seconds, total_tested, cancelled, is_retry, counts_json
+                SELECT run_id, generated_at, profile_name, elapsed_seconds, total_tested, cancelled, is_retry, counts_json, report_json
                 FROM batch_runs
                 ORDER BY generated_at DESC, rowid DESC
                 LIMIT ?
                 """,
                 (limit,),
             ).fetchall()
-        return [
-            BatchSummaryRow(
-                run_id=r["run_id"],
-                generated_at=r["generated_at"],
-                profile_name=r["profile_name"],
-                elapsed_seconds=r["elapsed_seconds"],
-                total_tested=r["total_tested"],
-                cancelled=bool(r["cancelled"]),
-                is_retry=bool(r["is_retry"]),
-                counts=json.loads(r["counts_json"]),
+        out: list[BatchSummaryRow] = []
+        for r in rows:
+            counts = BatchCounts.model_validate_json(r["counts_json"])
+            total = int(r["total_tested"] or 0)
+            clean_rate = round((counts.CLEAN / total) * 100, 1) if total > 0 else 0.0
+            median_delay: int | None = None
+            try:
+                rep_data = json.loads(r["report_json"])
+                an = rep_data.get("analytics")
+                if isinstance(an, dict) and isinstance(an.get("latency"), dict):
+                    median_delay = an["latency"].get("median_ms")
+                else:
+                    delays = sorted(
+                        int(nd["delay_ms"])
+                        for nd in rep_data.get("nodes", [])
+                        if isinstance(nd, dict) and nd.get("delay_ms") is not None
+                    )
+                    if delays:
+                        median_delay = delays[len(delays) // 2]
+            except Exception:
+                median_delay = None
+            out.append(
+                BatchSummaryRow(
+                    run_id=r["run_id"],
+                    generated_at=r["generated_at"],
+                    profile_name=r["profile_name"],
+                    elapsed_seconds=r["elapsed_seconds"],
+                    total_tested=total,
+                    cancelled=bool(r["cancelled"]),
+                    is_retry=bool(r["is_retry"]),
+                    counts=counts,
+                    clean_rate=clean_rate,
+                    median_delay_ms=median_delay,
+                )
             )
-            for r in rows
-        ]
+        return out
+
+    def list_recent_batch_reports(self, limit: int = 20) -> list[BatchReport]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT report_json
+                FROM batch_runs
+                ORDER BY generated_at DESC, rowid DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [ensure_batch_analytics(BatchReport.model_validate_json(r["report_json"])) for r in rows]
 
     def get_batch(self, run_id: str) -> BatchReport | None:
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT report_json FROM batch_runs WHERE run_id = ?", (run_id,)).fetchone()
         if not row:
             return None
-        return BatchReport.model_validate_json(row["report_json"])
+        return ensure_batch_analytics(BatchReport.model_validate_json(row["report_json"]))
 
     def get_latest_batch(self) -> BatchReport | None:
         with self._lock, self._connect() as conn:
@@ -120,7 +157,7 @@ class HistoryStore:
             ).fetchone()
         if not row:
             return None
-        return BatchReport.model_validate_json(row["report_json"])
+        return ensure_batch_analytics(BatchReport.model_validate_json(row["report_json"]))
 
     def delete_batch(self, run_id: str) -> bool:
         with self._lock, self._connect() as conn:
@@ -145,12 +182,20 @@ class HistoryStore:
             )
 
     def list_singles(self, limit: int = 30) -> list[SingleProbeReport]:
+        from ..engine.verdict import build_single_summary
+
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 "SELECT report_json FROM single_runs ORDER BY generated_at DESC, rowid DESC LIMIT ?",
                 (limit,),
             ).fetchall()
-        return [SingleProbeReport.model_validate_json(r["report_json"]) for r in rows]
+        reports: list[SingleProbeReport] = []
+        for r in rows:
+            rep = SingleProbeReport.model_validate_json(r["report_json"])
+            if rep.results:
+                rep.summary = build_single_summary(rep.results)
+            reports.append(rep)
+        return reports
 
     def get_settings(self) -> AppSettings:
         with self._lock, self._connect() as conn:
