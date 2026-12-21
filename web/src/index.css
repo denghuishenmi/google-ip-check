@@ -2,19 +2,138 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* 极简瑞士编辑风设计令牌（温润纸感浅色为主，柔和炭墨暗色为辅） */
+:root {
+  color-scheme: light;
+  --bg-canvas: #f7f6f2;
+  --bg-sidebar: #f1efea;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f3f1ec;
+  --bg-hover: #eeece6;
+  --border-hairline: #e6e3dc;
+  --border-strong: #d6d2c9;
+  --text-primary: #18181b;
+  --text-secondary: #57534e;
+  --text-muted: #78736a;
+  --accent-primary: #18181b;
+  --accent-primary-hover: #2c2c31;
+  --accent-primary-fg: #fafaf9;
+  --accent-focus: #2563eb;
+  --shadow-card: 0 1px 2px rgba(24, 24, 27, 0.03), 0 4px 14px rgba(24, 24, 27, 0.025);
+  --shadow-float: 0 10px 32px rgba(24, 24, 27, 0.09), 0 2px 8px rgba(24, 24, 27, 0.04);
+}
+
+.dark {
+  color-scheme: dark;
+  --bg-canvas: #121210;
+  --bg-sidebar: #171715;
+  --bg-surface: #1b1b19;
+  --bg-subtle: #242320;
+  --bg-hover: #2c2b27;
+  --border-hairline: #2d2c28;
+  --border-strong: #3e3c37;
+  --text-primary: #f3f1eb;
+  --text-secondary: #bcb7ae;
+  --text-muted: #969087;
+  --accent-primary: #f3f1eb;
+  --accent-primary-hover: #ffffff;
+  --accent-primary-fg: #141413;
+  --accent-focus: #60a5fa;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 6px 18px rgba(0, 0, 0, 0.22);
+  --shadow-float: 0 18px 44px rgba(0, 0, 0, 0.58), 0 4px 12px rgba(0, 0, 0, 0.36);
+}
+
 @layer base {
   html {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: "JetBrains Mono", "Cascadia Code", "SF Mono", "Fira Code", ui-monospace, Consolas, monospace;
   }
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  button:focus:not(:focus-visible),
+  a:focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  button:focus-visible,
+  a:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent-focus) 65%, transparent);
+    outline-offset: 2px;
+  }
+}
+
+/* 瑞士风语义表面工具类 */
+.swiss-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-card);
+  border-radius: 14px;
+}
+
+.swiss-subtle {
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+}
+
+.swiss-input {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-primary);
+  border-radius: 9px;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.swiss-input:focus {
+  outline: none;
+  border-color: var(--accent-focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-focus) 14%, transparent);
+}
+
+.swiss-btn-primary {
+  background-color: var(--accent-primary);
+  color: var(--accent-primary-fg);
+  border-radius: 9px;
+  font-weight: 500;
+  transition: background-color 150ms ease, transform 120ms ease, opacity 150ms ease;
+}
+
+.swiss-btn-primary:hover:not(:disabled) {
+  background-color: var(--accent-primary-hover);
+}
+
+.swiss-btn-primary:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.swiss-btn-secondary {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-hairline);
+  border-radius: 9px;
+  font-weight: 500;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.swiss-btn-secondary:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+  border-color: var(--border-strong);
 }
 
 @keyframes rowFlash {
   0% {
-    background-color: rgba(14, 165, 233, 0.22);
+    background-color: color-mix(in srgb, var(--accent-focus) 14%, transparent);
   }
   100% {
     background-color: transparent;
@@ -22,21 +141,62 @@
 }
 
 .animate-row-flash {
-  animation: rowFlash 450ms ease-out;
+  animation: rowFlash 520ms ease-out;
 }
 
-/* 细滚动条提升高密度表格观感 */
+@keyframes drawerIn {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-drawer-in {
+  animation: drawerIn 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-up {
+  animation: fadeUp 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-muted) 38%, transparent) transparent;
+}
+
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
 }
+
 ::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.35);
+  background: color-mix(in srgb, var(--text-muted) 36%, transparent);
   border-radius: 999px;
 }
+
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.55);
+  background: color-mix(in srgb, var(--text-muted) 60%, transparent);
 }
+
 ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-corner {
   background: transparent;
 }

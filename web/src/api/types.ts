@@ -56,6 +56,49 @@ export interface BatchCounts {
   ERROR: number;
 }
 
+export interface RegionStat {
+  code: string;
+  total: number;
+  clean: number;
+  partial_cn: number;
+  avg_delay_ms: number | null;
+}
+
+export interface LatencyStats {
+  min_ms: number | null;
+  median_ms: number | null;
+  p95_ms: number | null;
+  avg_ms: number | null;
+  fast_count: number;
+  medium_count: number;
+  slow_count: number;
+  timeout_count: number;
+}
+
+export interface BatchAnalytics {
+  clean_rate: number;
+  cn_rate: number;
+  available_rate: number;
+  unique_google_exits: number;
+  shared_cluster_count: number;
+  top_regions: RegionStat[];
+  latency: LatencyStats;
+}
+
+export interface HistoryTrendPoint {
+  run_id: string;
+  generated_at: string;
+  profile_name: string;
+  total_tested: number;
+  clean: number;
+  partial_cn: number;
+  restricted: number;
+  clean_rate: number;
+  cn_rate: number;
+  median_delay_ms: number | null;
+  elapsed_seconds: number;
+}
+
 export interface BatchReport {
   run_id: string;
   generated_at: string;
@@ -73,6 +116,7 @@ export interface BatchReport {
   is_retry: boolean;
   parent_run_id: string | null;
   counts: BatchCounts;
+  analytics?: BatchAnalytics | null;
   clean_node_names: string[];
   verified_whitelist_regex: string;
   shared_google_exit_clusters: SharedCluster[];
@@ -88,16 +132,21 @@ export interface BatchSummaryRow {
   cancelled: boolean;
   is_retry: boolean;
   counts: BatchCounts;
+  clean_rate?: number;
+  median_delay_ms?: number | null;
 }
 
 export interface SingleProbeSummary {
   per_service_codes: Record<string, string>;
+  core_codes?: string[];
   unique_codes: string[];
   consistent: boolean;
+  youtube_split_only?: boolean;
   dual_exit: boolean;
   rotating_pool: boolean;
   distinct_ips: string[];
   warnings: string[];
+  info_notes?: string[];
 }
 
 export interface StateDiff {

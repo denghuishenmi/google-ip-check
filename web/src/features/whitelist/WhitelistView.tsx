@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, Copy, Download, FileCode2, History, RotateCcw, Save, Search } from "lucide-react";
 import { api } from "../../api/client";
 import type { BatchReport, EnvInfo, NodeResult, ScriptBackupEntry, ScriptPreviewResponse } from "../../api/types";
+import { PageHeader } from "../../components/PageHeader";
 import { VerdictBadge } from "../../components/VerdictBadge";
 import { buildAnchorSnippet, buildWhitelistRegex, type ClientMasker } from "../../utils/mask";
 
@@ -25,14 +26,13 @@ export function WhitelistView({
   onNotify,
 }: WhitelistViewProps) {
   const [search, setSearch] = useState("");
-  const [maxDelay, setMaxDelay] = useState<number>(300);
+  const [maxDelay, setMaxDelay] = useState<number>(400);
   const [groupName, setGroupName] = useState("💎 纯净节点");
-  const [variableName, setVariableName] = useState("GOOGLE_CLEAN_REGEX");
+  const [variableName, setVariableName] = useState("verifiedCleanWhitelistRegex");
   const [copied, setCopied] = useState<"regex" | "snippet" | null>(null);
 
-  const [showWriter, setShowWriter] = useState(true);
   const [scriptPath, setScriptPath] = useState(env?.default_script_path ?? "");
-  const [patternMode, setPatternMode] = useState<"anchor" | "variable" | "custom_regex">("anchor");
+  const [patternMode, setPatternMode] = useState<"anchor" | "variable" | "custom_regex">("variable");
   const [customPattern, setCustomPattern] = useState("");
   const [preview, setPreview] = useState<ScriptPreviewResponse | null>(null);
   const [confirmed, setConfirmed] = useState(false);
@@ -87,7 +87,7 @@ export function WhitelistView({
 
   const handlePreview = async () => {
     if (!scriptPath.trim()) {
-      onNotify("请先输入本机 Script.js 路径", "err");
+      onNotify("请先输入本机 Script.js 绝对路径", "err");
       return;
     }
     setBusy(true);
@@ -102,7 +102,9 @@ export function WhitelistView({
         group_name: groupName,
       });
       setPreview(res);
-      onNotify(res.matched ? "已生成 Unified Diff 预览" : res.message, res.matched ? "ok" : "err");
+      if (res.matched) {
+        onNotify("已生成代码差异预览", "ok");
+      }
     } catch (e) {
       onNotify(e instanceof Error ? e.message : "预览失败", "err");
     } finally {
@@ -149,286 +151,364 @@ export function WhitelistView({
 
   if (!report) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-300 bg-white p-12 text-center text-sm text-slate-400 dark:border-slate-700 dark:bg-slate-900">
-        请先完成一次 Clash 全节点批量体检，再来编排白名单与更新 Script.js。
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow="04 / WHITELIST & SCRIPT.JS"
+          title="纯净白名单与脚本写回工作台"
+          subtitle="勾选已验真纯净节点实时生成 RE2 正则，审阅代码差异后自动备份并原子写回本机 Script.js。"
+        />
+        <div className="swiss-card p-14 text-center text-xs text-[var(--text-muted)]">
+          请先完成一次全节点批量体检，再来编排纯净节点白名单。
+        </div>
       </div>
     );
   }
 
+  const stepStage = preview?.matched ? (confirmed ? 3 : 2) : orderedSelected.length > 0 ? 1 : 0;
+
   return (
-    <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-      {/* 左侧交互式勾选 */}
-      <div className="flex flex-col rounded-xl border border-slate-200 bg-white xl:col-span-5 dark:border-slate-800 dark:bg-slate-900">
-        <div className="space-y-2.5 border-b border-slate-200 p-3.5 dark:border-slate-800">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold">节点勾选（已选 {orderedSelected.length}）</h2>
-            <button onClick={() => onChangeSelected(new Set())} className="text-xs text-slate-400 hover:text-slate-600">
-              清空
-            </button>
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="04 / WHITELIST & SCRIPT.JS"
+        title="纯净白名单与脚本写回工作台"
+        subtitle="交互式勾选节点实时合成正则，通过代码差异预览与自动快照安全更新本机 Clash 全局脚本。"
+        actions={
+          <div className="hidden items-center gap-2 font-mono text-[11px] sm:flex">
+            {[
+              { n: 1, text: "勾选纯净节点" },
+              { n: 2, text: "生成差异预览" },
+              { n: 3, text: "备份原子写回" },
+            ].map((s, idx) => (
+              <span key={s.n} className="inline-flex items-center gap-1.5">
+                {idx > 0 && <span className="text-[var(--border-strong)]">/</span>}
+                <span
+                  className={
+                    stepStage >= s.n
+                      ? "font-semibold text-[var(--text-primary)]"
+                      : "text-[var(--text-muted)]"
+                  }
+                >
+                  0{s.n} {s.text}
+                </span>
+              </span>
+            ))}
           </div>
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="搜索节点名..."
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-8 text-xs outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-950"
-            />
-          </div>
-          <div className="flex flex-wrap gap-1.5 text-[11px]">
-            <button
-              onClick={() => onChangeSelected(new Set(allNodes.filter((n) => n.verdict === "CLEAN").map((n) => n.node)))}
-              className="rounded-md bg-emerald-500/12 px-2 py-1 font-medium text-emerald-700 dark:text-emerald-300"
-            >
-              全选真纯净
-            </button>
-            <button
-              onClick={() =>
-                onChangeSelected(
-                  new Set(
-                    allNodes
-                      .filter((n) => n.verdict === "CLEAN" && ["US", "SG", "JP", "TW"].includes(n.accounts ?? ""))
-                      .map((n) => n.node),
-                  ),
-                )
-              }
-              className="rounded-md bg-sky-500/12 px-2 py-1 font-medium text-sky-700 dark:text-sky-300"
-            >
-              仅 US/SG/JP/TW
-            </button>
-            <button
-              onClick={() =>
-                onChangeSelected(
-                  new Set(
-                    allNodes
-                      .filter((n) => n.verdict === "CLEAN" && n.delay_ms != null && n.delay_ms <= maxDelay)
-                      .map((n) => n.node),
-                  ),
-                )
-              }
-              className="rounded-md bg-slate-100 px-2 py-1 font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            >
-              延迟 ≤ {maxDelay}ms
-            </button>
-            <input
-              type="number"
-              value={maxDelay}
-              onChange={(e) => setMaxDelay(Number(e.target.value) || 300)}
-              className="w-16 rounded border border-slate-200 bg-transparent px-1.5 py-0.5 font-mono text-[11px] dark:border-slate-700"
-            />
-          </div>
-        </div>
+        }
+      />
 
-        <div className="max-h-[540px] flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/70">
-          {visibleNodes.map((n) => {
-            const checked = selectedNodes.has(n.node);
-            return (
-              <label
-                key={n.node}
-                className="flex cursor-pointer items-center justify-between gap-2 px-3.5 py-2 text-xs hover:bg-slate-50 dark:hover:bg-slate-800/50"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <input type="checkbox" checked={checked} onChange={() => toggle(n.node)} className="accent-sky-600" />
-                  <span className="truncate font-medium">{masker.node(n.node)}</span>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                    {n.delay_ms != null ? `${n.delay_ms}ms` : "-"}
-                  </span>
-                  <VerdictBadge verdict={n.verdict} compact />
-                </div>
-              </label>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* 右侧正则 + Script.js Diff 预览与备份写回 */}
-      <div className="space-y-4 xl:col-span-7">
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold">实时 RE2 白名单正则</h3>
-            <div className="flex gap-1.5">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+        {/* 左侧节点勾选清单 */}
+        <div className="swiss-card flex flex-col overflow-hidden xl:col-span-5">
+          <div className="space-y-3 border-b border-[var(--border-hairline)] p-4">
+            <div className="flex items-center justify-between">
+              <div className="text-sm font-semibold text-[var(--text-primary)]">
+                节点勾选
+                <span className="ml-2 rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--text-secondary)]">
+                  已选 {orderedSelected.length}
+                </span>
+              </div>
               <button
-                onClick={() => void copyText(liveRegex, "regex")}
-                disabled={!liveRegex}
-                className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-40"
+                onClick={() => onChangeSelected(new Set())}
+                className="text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               >
-                {copied === "regex" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                复制正则
-              </button>
-              <button
-                onClick={() => void copyText(liveSnippet, "snippet")}
-                disabled={!liveRegex}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
-              >
-                {copied === "snippet" ? <Check className="h-3.5 w-3.5" /> : <FileCode2 className="h-3.5 w-3.5" />}
-                复制锚点代码段
-              </button>
-              <button
-                onClick={downloadRegex}
-                disabled={!liveRegex}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
-              >
-                <Download className="h-3.5 w-3.5" />
-                下载 .js
+                清空选择
               </button>
             </div>
+
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="筛选节点名..."
+                className="swiss-input w-full py-1.5 pr-3 pl-8.5 text-xs"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <button
+                onClick={() => onChangeSelected(new Set(allNodes.filter((n) => n.verdict === "CLEAN").map((n) => n.node)))}
+                className="rounded-full border border-emerald-700/25 bg-emerald-700/[0.08] px-2.5 py-1 font-medium text-emerald-800 transition hover:bg-emerald-700/[0.14] dark:text-emerald-300"
+              >
+                全选真纯净
+              </button>
+              <button
+                onClick={() =>
+                  onChangeSelected(
+                    new Set(
+                      allNodes
+                        .filter((n) => n.verdict === "CLEAN" && ["US", "SG", "JP", "TW"].includes(n.accounts ?? ""))
+                        .map((n) => n.node),
+                    ),
+                  )
+                }
+                className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-1 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              >
+                仅美/新/日/台
+              </button>
+              <div className="inline-flex items-center overflow-hidden rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)]">
+                <button
+                  onClick={() =>
+                    onChangeSelected(
+                      new Set(
+                        allNodes
+                          .filter((n) => n.verdict === "CLEAN" && n.delay_ms != null && n.delay_ms <= maxDelay)
+                          .map((n) => n.node),
+                      ),
+                    )
+                  }
+                  className="px-2.5 py-1 font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                >
+                  纯净且 ≤
+                </button>
+                <input
+                  type="number"
+                  value={maxDelay}
+                  onChange={(e) => setMaxDelay(Number(e.target.value) || 400)}
+                  aria-label="最大延迟阈值(ms)"
+                  className="w-12 border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-center font-mono text-[11px] text-[var(--text-primary)] focus:outline-none"
+                />
+                <span className="pr-2 pl-0.5 font-mono text-[10px] text-[var(--text-muted)]">ms</span>
+              </div>
+            </div>
           </div>
-          <pre className="max-h-28 overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-2.5 font-mono text-[11px] break-all whitespace-pre-wrap dark:border-slate-800 dark:bg-slate-950">
-            {liveRegex || "（请先勾选至少一个节点）"}
-          </pre>
-          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <label className="text-xs">
-              <span className="text-slate-500">分组名称注释</span>
-              <input
-                value={groupName}
-                onChange={(e) => setGroupName(e.target.value)}
-                className="mt-1 w-full rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
-              />
-            </label>
-            <label className="text-xs">
-              <span className="text-slate-500">JS 常量名</span>
-              <input
-                value={variableName}
-                onChange={(e) => setVariableName(e.target.value)}
-                className="mt-1 w-full rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
-              />
-            </label>
+
+          <div className="max-h-[580px] flex-1 divide-y divide-[var(--border-hairline)] overflow-y-auto">
+            {visibleNodes.map((n) => {
+              const checked = selectedNodes.has(n.node);
+              return (
+                <label
+                  key={n.node}
+                  className={`flex cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-xs transition ${
+                    checked
+                      ? "bg-emerald-700/[0.04] dark:bg-emerald-400/[0.06]"
+                      : "hover:bg-[var(--bg-hover)]/60"
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggle(n.node)}
+                      className="h-3.5 w-3.5 accent-stone-800 dark:accent-stone-200"
+                    />
+                    <span className={`truncate ${checked ? "font-semibold text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}`}>
+                      {masker.node(n.node)}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+                      {n.delay_ms != null ? `${n.delay_ms}ms` : "—"}
+                    </span>
+                    <VerdictBadge verdict={n.verdict} compact />
+                  </div>
+                </label>
+              );
+            })}
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <button
-            onClick={() => setShowWriter((v) => !v)}
-            className="flex w-full items-center justify-between px-4 py-3 text-left text-sm font-semibold"
-          >
-            <span className="inline-flex items-center gap-2">
-              <Save className="h-4 w-4 text-sky-600" />
-              安全写回本机 Script.js（Diff 预览 + 自动备份 + 原子替换）
-            </span>
-            <span className="text-xs font-normal text-slate-400">{showWriter ? "收起" : "展开"}</span>
-          </button>
+        {/* 右侧正则与安全写回 */}
+        <div className="space-y-5 xl:col-span-7">
+          <div className="swiss-card space-y-4 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">实时 RE2 白名单正则</h3>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  onClick={() => void copyText(liveRegex, "regex")}
+                  disabled={!liveRegex}
+                  className="swiss-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs disabled:opacity-40"
+                >
+                  {copied === "regex" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  复制正则
+                </button>
+                <button
+                  onClick={() => void copyText(liveSnippet, "snippet")}
+                  disabled={!liveRegex}
+                  className="swiss-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs disabled:opacity-40"
+                >
+                  {copied === "snippet" ? <Check className="h-3.5 w-3.5" /> : <FileCode2 className="h-3.5 w-3.5" />}
+                  复制锚点片段
+                </button>
+                <button
+                  onClick={downloadRegex}
+                  disabled={!liveRegex}
+                  className="swiss-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs disabled:opacity-40"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  导出 .js
+                </button>
+              </div>
+            </div>
 
-          {showWriter && (
-            <div className="space-y-3 border-t border-slate-200 p-4 dark:border-slate-800">
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                <label className="text-xs sm:col-span-2">
-                  <span className="text-slate-500">目标 Script.js 绝对路径</span>
-                  <input
-                    value={scriptPath}
-                    onChange={(e) => {
-                      setScriptPath(e.target.value);
-                      setPreview(null);
-                    }}
-                    placeholder="C:\Users\...\profiles\Script.js"
-                    className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
-                  />
-                </label>
-                <label className="text-xs">
-                  <span className="text-slate-500">定位模式</span>
+            <pre className="swiss-subtle max-h-28 overflow-auto p-3.5 font-mono text-[11.5px] leading-relaxed break-words whitespace-pre-wrap text-[var(--text-primary)]">
+              {liveRegex ? liveRegex.replace(/\|/g, "|\u200B") : "（请在左侧至少勾选一个节点）"}
+            </pre>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-xs">
+                <span className="text-[var(--text-secondary)]">目标分组注释名</span>
+                <input
+                  value={groupName}
+                  onChange={(e) => setGroupName(e.target.value)}
+                  className="swiss-input w-full px-3 py-1.5 text-xs"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="text-[var(--text-secondary)]">脚本键名 / 常量名</span>
+                <input
+                  value={variableName}
+                  onChange={(e) => setVariableName(e.target.value)}
+                  className="swiss-input w-full px-3 py-1.5 font-mono text-xs"
+                />
+              </label>
+            </div>
+          </div>
+
+          <div className="swiss-card space-y-4 p-5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+                <Save className="h-4 w-4 text-[var(--text-muted)]" />
+                安全写回本机 Script.js
+              </div>
+              <span className="font-mono text-[10px] text-[var(--text-muted)]">差异预览 · 自动备份 · 原子替换</span>
+            </div>
+
+            <div className="space-y-3">
+              <label className="block space-y-1 text-xs">
+                <span className="text-[var(--text-secondary)]">本机 Script.js 绝对路径</span>
+                <input
+                  value={scriptPath}
+                  onChange={(e) => {
+                    setScriptPath(e.target.value);
+                    setPreview(null);
+                  }}
+                  placeholder="C:\Users\...\profiles\Script.js"
+                  className="swiss-input w-full px-3 py-1.5 font-mono text-xs"
+                />
+              </label>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="space-y-1 text-xs">
+                  <span className="text-[var(--text-secondary)]">定位模式</span>
                   <select
                     value={patternMode}
                     onChange={(e) => {
                       setPatternMode(e.target.value as "anchor" | "variable" | "custom_regex");
                       setPreview(null);
                     }}
-                    className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                    className="swiss-input w-full px-3 py-1.5 text-xs"
                   >
-                    <option value="anchor">成对锚点注释（推荐）</option>
-                    <option value="variable">变量名赋值行</option>
+                    <option value="variable">变量/键名赋值行</option>
+                    <option value="anchor">成对锚点注释</option>
                     <option value="custom_regex">自定义捕获正则</option>
                   </select>
                 </label>
+                <div className="flex items-end">
+                  <button
+                    onClick={() => void handlePreview()}
+                    disabled={busy}
+                    className="swiss-btn-primary w-full px-3.5 py-1.5 text-xs disabled:opacity-40"
+                  >
+                    生成代码差异预览
+                  </button>
+                </div>
               </div>
+            </div>
 
-              {patternMode === "custom_regex" && (
-                <input
-                  value={customPattern}
-                  onChange={(e) => setCustomPattern(e.target.value)}
-                  placeholder="包含 1 个捕获组 (...)，例如：filter:\s*'([^']*)'"
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
-                />
-              )}
+            {patternMode === "custom_regex" && (
+              <input
+                value={customPattern}
+                onChange={(e) => setCustomPattern(e.target.value)}
+                placeholder={'包含 1 个捕获组 (...)，例如：verifiedCleanWhitelistRegex:\\s*"([^"]*)"'}
+                className="swiss-input w-full px-3 py-1.5 font-mono text-xs"
+              />
+            )}
 
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={() => void handlePreview()}
-                  disabled={busy}
-                  className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-40 dark:bg-slate-100 dark:text-slate-900"
+            <div className="text-[11px] text-[var(--text-muted)]">自动备份保存在项目 data/backups/，不污染代理目录</div>
+
+            {preview && (
+              <div className="space-y-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-subtle)]/60 p-4">
+                <div
+                  className={`text-xs font-medium ${
+                    preview.matched ? "text-emerald-800 dark:text-emerald-300" : "text-amber-800 dark:text-amber-300"
+                  }`}
                 >
-                  生成 Diff 预览
-                </button>
-                <span className="text-[11px] text-slate-400">备份自动存至项目 data/backups/，不污染 Clash 目录。</span>
-              </div>
-
-              {preview && (
-                <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">
-                  <div className={`text-xs font-medium ${preview.matched ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-300"}`}>
-                    {preview.message}
+                  {preview.message.replace("“变量匹配”", "“变量/键名赋值行”")}
+                </div>
+                {preview.diff_text && (
+                  <div className="max-h-60 overflow-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] font-mono text-[11px]">
+                    {preview.diff_text.split("\n").map((line, i) => {
+                      const isAdd = line.startsWith("+") && !line.startsWith("+++");
+                      const isDel = line.startsWith("-") && !line.startsWith("---");
+                      const cls = isAdd
+                        ? "bg-emerald-700/[0.09] text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-300"
+                        : isDel
+                          ? "bg-rose-700/[0.09] text-rose-800 dark:bg-rose-400/15 dark:text-rose-300"
+                          : "text-[var(--text-secondary)]";
+                      return (
+                        <div key={i} className={`flex ${cls}`}>
+                          <span className="w-9 shrink-0 select-none border-r border-[var(--border-hairline)] px-2 py-0.5 text-right text-[10px] text-[var(--text-muted)]">
+                            {i + 1}
+                          </span>
+                          <span className="px-2.5 py-0.5 whitespace-pre">{line}</span>
+                        </div>
+                      );
+                    })}
                   </div>
-                  {preview.diff_text && (
-                    <pre className="max-h-56 overflow-auto rounded border border-slate-200 bg-white p-2 font-mono text-[11px] dark:border-slate-800 dark:bg-slate-900">
-                      {preview.diff_text.split("\n").map((line, i) => {
-                        const cls = line.startsWith("+") && !line.startsWith("+++")
-                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                          : line.startsWith("-") && !line.startsWith("---")
-                            ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
-                            : "text-slate-500";
-                        return (
-                          <div key={i} className={cls}>
-                            {line}
-                          </div>
-                        );
-                      })}
-                    </pre>
-                  )}
-                  {preview.matched && preview.changed && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <label className="flex cursor-pointer items-center gap-2 text-xs">
-                        <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} className="accent-sky-600" />
-                        <span>我已核对 Diff，确认先自动备份再原子写回</span>
-                      </label>
+                )}
+                {preview.matched && preview.changed && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
+                      <input
+                        type="checkbox"
+                        checked={confirmed}
+                        onChange={(e) => setConfirmed(e.target.checked)}
+                        className="accent-stone-800 dark:accent-stone-200"
+                      />
+                      <span>我已审阅代码差异，确认自动备份后写回</span>
+                    </label>
+                    <button
+                      onClick={() => void handleApply()}
+                      disabled={!confirmed || busy}
+                      className="rounded-[9px] bg-emerald-700 px-4 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-600 disabled:opacity-40"
+                    >
+                      确认备份并写回
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {backups.length > 0 && (
+              <div className="space-y-2 border-t border-[var(--border-hairline)] pt-4">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)]">
+                  <History className="h-3.5 w-3.5" />
+                  自动备份快照（可随时回滚）
+                </div>
+                <div className="max-h-36 space-y-1.5 overflow-y-auto">
+                  {backups.map((b) => (
+                    <div
+                      key={b.backup_id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0 truncate">
+                        <span className="font-mono text-[11px] text-[var(--text-primary)]">{b.created_at}</span>
+                        <span className="ml-2 text-[11px] text-[var(--text-muted)]">{b.filename}</span>
+                      </div>
                       <button
-                        onClick={() => void handleApply()}
-                        disabled={!confirmed || busy}
-                        className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-40"
+                        onClick={() => void handleRollback(b.backup_id)}
+                        disabled={busy}
+                        className="swiss-btn-secondary inline-flex shrink-0 items-center gap-1 px-2.5 py-1 text-[11px]"
                       >
-                        确认备份并写回
+                        <RotateCcw className="h-3 w-3" />
+                        回滚
                       </button>
                     </div>
-                  )}
+                  ))}
                 </div>
-              )}
-
-              {backups.length > 0 && (
-                <div className="space-y-1.5 border-t border-slate-200 pt-3 dark:border-slate-800">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                    <History className="h-3.5 w-3.5" />
-                    自动备份历史（可一键回滚）
-                  </div>
-                  <div className="max-h-36 space-y-1 overflow-y-auto">
-                    {backups.map((b) => (
-                      <div key={b.backup_id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs dark:bg-slate-950">
-                        <div className="min-w-0 truncate">
-                          <span className="font-mono text-[11px]">{b.created_at}</span>
-                          <span className="ml-2 text-slate-400">{b.filename}</span>
-                        </div>
-                        <button
-                          onClick={() => void handleRollback(b.backup_id)}
-                          disabled={busy}
-                          className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-300 px-2 py-0.5 text-[11px] hover:bg-white dark:border-slate-700 dark:hover:bg-slate-800"
-                        >
-                          <RotateCcw className="h-3 w-3" />
-                          回滚
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>
